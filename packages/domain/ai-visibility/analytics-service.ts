@@ -112,7 +112,7 @@ export async function getProjectVisibilityOverview(
   const prevSinceDate = new Date(sinceDate);
   prevSinceDate.setDate(prevSinceDate.getDate() - dateRangeDays);
 
-  // 1. Fetch completed prompt runs for current period and status breakdown
+  // 1. Fetch completed prompt runs for current period and status breakdown (optimized targeted selects)
   const [runs, statusAggregations, previousRuns] = await Promise.all([
     prisma.promptRun.findMany({
       where: {
@@ -121,11 +121,25 @@ export async function getProjectVisibilityOverview(
         status: 'COMPLETED',
         createdAt: { gte: sinceDate },
       },
-      include: {
+      select: {
+        id: true,
+        createdAt: true,
         aiResponse: {
-          include: {
-            mentions: true,
-            citations: true,
+          select: {
+            id: true,
+            mentions: {
+              select: {
+                matchedEntityId: true,
+                mentionType: true,
+                listPosition: true,
+                sentiment: true,
+              },
+            },
+            citations: {
+              select: {
+                domain: true,
+              },
+            },
           },
         },
       },
@@ -147,11 +161,22 @@ export async function getProjectVisibilityOverview(
         status: 'COMPLETED',
         createdAt: { gte: prevSinceDate, lt: sinceDate },
       },
-      include: {
+      select: {
+        id: true,
         aiResponse: {
-          include: {
-            mentions: true,
-            citations: true,
+          select: {
+            mentions: {
+              select: {
+                matchedEntityId: true,
+                mentionType: true,
+                sentiment: true,
+              },
+            },
+            citations: {
+              select: {
+                id: true,
+              },
+            },
           },
         },
       },
@@ -204,6 +229,7 @@ export async function getProjectVisibilityOverview(
         shareOfVoice: { current: 0, previous: 0, delta: 0, percentChange: 0 },
         citationRate: { current: 0, previous: 0, delta: 0, percentChange: 0 },
       },
+      trends: [],
       samplingDisclaimer:
         'These metrics are based on sampled prompt observations. They reflect observed presence in evaluated AI answers rather than global search volume or impressions.',
     };
@@ -339,6 +365,8 @@ export async function getProjectVisibilityOverview(
     citationRate: computeDelta(citationRate, prevCitationRate),
   };
 
+  const trends = calculateTrendsFromRuns(runs, brandId);
+
   return {
     hasData: true,
     totalAttemptedRuns,
@@ -363,6 +391,7 @@ export async function getProjectVisibilityOverview(
     topCitedDomains,
     scoreBreakdown,
     comparison,
+    trends,
     samplingDisclaimer:
       'These metrics are based on sampled prompt observations. They reflect observed presence in evaluated AI answers rather than global search volume or impressions.',
   };
@@ -396,11 +425,18 @@ export async function getCompetitorComparison(
       status: 'COMPLETED',
       createdAt: { gte: sinceDate },
     },
-    include: {
+    select: {
+      id: true,
       aiResponse: {
-        include: {
-          mentions: true,
-          citations: true,
+        select: {
+          id: true,
+          mentions: {
+            select: {
+              matchedEntityId: true,
+              mentionType: true,
+              listPosition: true,
+            },
+          },
         },
       },
     },
@@ -538,9 +574,13 @@ export async function getCitationIntelligence(
         },
       },
     },
-    include: {
+    select: {
+      id: true,
+      url: true,
+      domain: true,
+      anchorText: true,
       aiResponse: {
-        include: {
+        select: {
           promptRun: {
             select: {
               prompt: { select: { promptText: true, category: true } },
@@ -591,35 +631,9 @@ export async function getCitationIntelligence(
 }
 
 /**
- * Historical time-series trends grouped by daily buckets
+ * Calculates historical time-series trends grouped by daily buckets from prompt runs
  */
-export async function getHistoricalTrends(
-  organizationId: string,
-  projectId: string,
-  dateRangeDays = 30,
-  brandId?: string
-) {
-  const sinceDate = new Date();
-  sinceDate.setDate(sinceDate.getDate() - dateRangeDays);
-
-  const runs = await prisma.promptRun.findMany({
-    where: {
-      organizationId,
-      projectId,
-      status: 'COMPLETED',
-      createdAt: { gte: sinceDate },
-    },
-    include: {
-      aiResponse: {
-        include: {
-          mentions: true,
-          citations: true,
-        },
-      },
-    },
-    orderBy: { createdAt: 'asc' },
-  });
-
+export function calculateTrendsFromRuns(runs: any[], brandId?: string) {
   const dailyMap = new Map<
     string,
     { date: string; runsCount: number; brandMentions: number; compMentions: number; citationsCount: number }
@@ -639,15 +653,15 @@ export async function getHistoricalTrends(
 
     if (run.aiResponse) {
       const bMentions = brandId
-        ? run.aiResponse.mentions.filter((m) => m.matchedEntityId === brandId || (m.mentionType === 'PRIMARY_BRAND' && !m.matchedEntityId)).length
-        : run.aiResponse.mentions.filter((m) => m.mentionType === 'PRIMARY_BRAND').length;
+        ? run.aiResponse.mentions.filter((m: any) => m.matchedEntityId === brandId || (m.mentionType === 'PRIMARY_BRAND' && !m.matchedEntityId)).length
+        : run.aiResponse.mentions.filter((m: any) => m.mentionType === 'PRIMARY_BRAND').length;
       const cMentions = brandId
-        ? run.aiResponse.mentions.filter((m) => m.matchedEntityId !== brandId).length
-        : run.aiResponse.mentions.filter((m) => m.mentionType === 'COMPETITOR').length;
+        ? run.aiResponse.mentions.filter((m: any) => m.matchedEntityId !== brandId).length
+        : run.aiResponse.mentions.filter((m: any) => m.mentionType === 'COMPETITOR').length;
 
       existing.brandMentions += bMentions;
       existing.compMentions += cMentions;
-      existing.citationsCount += run.aiResponse.citations.length;
+      existing.citationsCount += run.aiResponse.citations ? run.aiResponse.citations.length : 0;
     }
 
     dailyMap.set(day, existing);
@@ -669,7 +683,57 @@ export async function getHistoricalTrends(
     };
   });
 
-  return trends;
+  return trends.sort((a, b) => a.date.localeCompare(b.date));
+}
+
+/**
+ * Historical time-series trends grouped by daily buckets (optimized targeted select)
+ */
+export async function getHistoricalTrends(
+  organizationId: string,
+  projectId: string,
+  dateRangeDays = 30,
+  brandId?: string,
+  preloadedRuns?: any[]
+) {
+  if (preloadedRuns && preloadedRuns.length > 0) {
+    return calculateTrendsFromRuns(preloadedRuns, brandId);
+  }
+
+  const sinceDate = new Date();
+  sinceDate.setDate(sinceDate.getDate() - dateRangeDays);
+
+  const runs = await prisma.promptRun.findMany({
+    where: {
+      organizationId,
+      projectId,
+      status: 'COMPLETED',
+      createdAt: { gte: sinceDate },
+    },
+    select: {
+      id: true,
+      createdAt: true,
+      aiResponse: {
+        select: {
+          id: true,
+          mentions: {
+            select: {
+              matchedEntityId: true,
+              mentionType: true,
+            },
+          },
+          citations: {
+            select: {
+              id: true,
+            },
+          },
+        },
+      },
+    },
+    orderBy: { createdAt: 'asc' },
+  });
+
+  return calculateTrendsFromRuns(runs, brandId);
 }
 
 /**
@@ -692,11 +756,21 @@ export async function getCompetitorDominanceAnalysis(
       status: 'COMPLETED',
       createdAt: { gte: sinceDate },
     },
-    include: {
+    select: {
+      id: true,
       prompt: { select: { id: true, promptText: true, category: true } },
       aiResponse: {
-        include: {
-          mentions: true,
+        select: {
+          id: true,
+          mentions: {
+            select: {
+              matchedEntityId: true,
+              mentionType: true,
+              entityName: true,
+              evidenceText: true,
+              listPosition: true,
+            },
+          },
         },
       },
     },
@@ -803,10 +877,18 @@ export async function getCitationGapAnalysis(
         },
       },
     },
-    include: {
+    select: {
+      id: true,
+      url: true,
+      domain: true,
       aiResponse: {
-        include: {
-          mentions: true,
+        select: {
+          mentions: {
+            select: {
+              mentionType: true,
+              entityName: true,
+            },
+          },
         },
       },
     },
@@ -862,16 +944,27 @@ export async function getPromptIntelligence(
 
   const prompts = await prisma.trackedPrompt.findMany({
     where: { organizationId, projectId, isArchived: false },
-    include: {
+    select: {
+      id: true,
+      promptText: true,
+      category: true,
       runs: {
         where: {
           status: 'COMPLETED',
           createdAt: { gte: sinceDate },
         },
-        include: {
+        select: {
+          id: true,
           aiResponse: {
-            include: {
-              mentions: true,
+            select: {
+              id: true,
+              mentions: {
+                select: {
+                  matchedEntityId: true,
+                  mentionType: true,
+                  sentiment: true,
+                },
+              },
             },
           },
         },

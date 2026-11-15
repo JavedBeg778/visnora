@@ -53,7 +53,6 @@ function LoginForm() {
 
       if (data.user) {
         router.push(redirectTo);
-        router.refresh();
       }
     } catch (err: any) {
       setError(

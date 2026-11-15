@@ -8,10 +8,7 @@ import {
   getCachedProjects,
   getCachedBrands,
 } from '@/lib/server-cache';
-import {
-  getProjectVisibilityOverview,
-  getHistoricalTrends,
-} from '@/domain/ai-visibility/analytics-service';
+import { getProjectVisibilityOverview } from '@/domain/ai-visibility/analytics-service';
 import { DashboardClient } from '@/components/visibility/dashboard-client';
 import { Button } from '@/components/ui/button';
 
@@ -94,11 +91,14 @@ export default async function DashboardPage() {
     (activeBrand && projects.find((p) => p.id === activeBrand.projectId)) ||
     projects[0];
 
-  // Fetch overview and historical trends in parallel
-  const [overview, trends] = await Promise.all([
-    getProjectVisibilityOverview(currentOrg.id, currentProject.id, 30, activeBrand?.id).catch(() => null),
-    getHistoricalTrends(currentOrg.id, currentProject.id, 30, activeBrand?.id).catch(() => []),
-  ]);
+  // Fetch overview with unified in-memory historical trends (single optimized query)
+  const overview = await getProjectVisibilityOverview(
+    currentOrg.id,
+    currentProject.id,
+    30,
+    activeBrand?.id
+  ).catch(() => null);
+  const trends = (overview as any)?.trends || [];
 
   return (
     <div className="space-y-6">

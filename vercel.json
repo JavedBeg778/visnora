@@ -1,6 +1,7 @@
 {
   "framework": "nextjs",
   "outputDirectory": "apps/web/.next",
+  "regions": ["sin1"],
   "crons": [
     {
       "path": "/api/v1/tracking/cron",

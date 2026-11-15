@@ -23,20 +23,24 @@ import {
   HelpCircle,
   Download,
 } from 'lucide-react';
-import {
-  ResponsiveContainer,
-  AreaChart,
-  Area,
-  XAxis,
-  YAxis,
-  Tooltip,
-  CartesianGrid,
-} from 'recharts';
+import dynamic from 'next/dynamic';
 import { Button } from '../ui/button';
 import { Badge } from '../ui/badge';
 import { Card, CardHeader, CardTitle, CardContent } from '../ui/card';
 import { EmptyState } from '../ui/empty-state';
 import { formatBrandWebsite } from '../../lib/brand-utils';
+
+const VisibilityTrendChart = dynamic(
+  () => import('./visibility-trend-chart').then((mod) => mod.VisibilityTrendChart),
+  {
+    ssr: false,
+    loading: () => (
+      <div className="h-full w-full flex items-center justify-center bg-slate-50/60 rounded-xl animate-pulse text-xs text-slate-400">
+        Loading visibility trajectory chart...
+      </div>
+    ),
+  }
+);
 
 interface DashboardClientProps {
   initialOverview: any;
@@ -608,53 +612,7 @@ export function DashboardClient({
           </div>
 
           <div className="h-72 w-full pt-2">
-            {trends && trends.length > 0 ? (
-              <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={trends} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
-                  <defs>
-                    <linearGradient id="scoreGrad" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#2563EB" stopOpacity={0.25} />
-                      <stop offset="95%" stopColor="#2563EB" stopOpacity={0.0} />
-                    </linearGradient>
-                  </defs>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#E2E8F0" />
-                  <XAxis dataKey="date" tick={{ fontSize: 11, fill: '#64748B' }} tickLine={false} />
-                  <YAxis domain={[0, 100]} tick={{ fontSize: 11, fill: '#64748B' }} tickLine={false} />
-                  <Tooltip
-                    contentStyle={{
-                      backgroundColor: '#FFFFFF',
-                      borderColor: '#E2E8F0',
-                      borderRadius: '12px',
-                      fontSize: '12px',
-                      color: '#172033',
-                      boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.05)',
-                    }}
-                  />
-                  <Area
-                    type="monotone"
-                    dataKey="visibilityScore"
-                    name="Visibility Score"
-                    stroke="#2563EB"
-                    strokeWidth={2.5}
-                    fillOpacity={1}
-                    fill="url(#scoreGrad)"
-                  />
-                  <Area
-                    type="monotone"
-                    dataKey="mentionRate"
-                    name="Mention Rate (%)"
-                    stroke="#10B981"
-                    strokeWidth={2}
-                    fillOpacity={0}
-                    strokeDasharray="4 4"
-                  />
-                </AreaChart>
-              </ResponsiveContainer>
-            ) : (
-              <div className="h-full flex items-center justify-center text-xs text-slate-400">
-                No historical trend samples recorded yet. Run tracking runs to populate trajectory.
-              </div>
-            )}
+            <VisibilityTrendChart trends={trends} />
           </div>
         </div>
 

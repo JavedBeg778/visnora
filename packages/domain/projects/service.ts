@@ -39,9 +39,12 @@ async function verifyOrgMembership(organizationId: string, userId: string) {
 export async function getProjects(
   organizationId: string,
   workspaceId: string | undefined,
-  userId: string
+  userId: string,
+  skipMembershipCheck = false
 ) {
-  await verifyOrgMembership(organizationId, userId);
+  if (!skipMembershipCheck && userId) {
+    await verifyOrgMembership(organizationId, userId);
+  }
 
   const whereClause: any = {
     organizationId,

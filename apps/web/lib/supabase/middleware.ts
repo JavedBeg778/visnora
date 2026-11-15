@@ -3,6 +3,7 @@
 
 import { createServerClient, type CookieOptions } from '@supabase/ssr';
 import { NextResponse, type NextRequest } from 'next/server';
+import { createInternalAuthSignature } from './internal-auth-token';
 
 /**
  * Apply hardened security headers (CSP, HSTS, X-Frame-Options, etc.) to all outgoing responses.
@@ -25,8 +26,20 @@ export function applySecurityHeaders(response: NextResponse): NextResponse {
 }
 
 export async function updateSession(request: NextRequest) {
+  // Security Hardening: Unconditionally strip all incoming untrusted client-supplied identity headers.
+  // This guarantees external clients cannot spoof user identity on any route (public, fast-path, auth,
+  // protected, API, or Server Actions).
+  const sanitizedHeaders = new Headers(request.headers);
+  sanitizedHeaders.delete('x-user-id');
+  sanitizedHeaders.delete('x-user-email');
+  sanitizedHeaders.delete('x-user-name');
+  sanitizedHeaders.delete('x-user-signature');
+  sanitizedHeaders.delete('x-user-timestamp');
+
   let supabaseResponse = NextResponse.next({
-    request,
+    request: {
+      headers: sanitizedHeaders,
+    },
   });
 
   const pathname = request.nextUrl.pathname;
@@ -55,6 +68,13 @@ export async function updateSession(request: NextRequest) {
     pathname.startsWith('/ads') ||
     pathname.startsWith('/billing') ||
     pathname.startsWith('/chatgpt-ads');
+
+  // Fast path: If the route is neither an auth page nor a protected app page (e.g. public landing,
+  // marketing pages, health checks, cron, or webhooks), pass through immediately with security headers
+  // and sanitized headers (all x-user-* stripped), avoiding an external HTTPS roundtrip to Supabase Auth.
+  if (!isProtectedPage && !isAuthPage) {
+    return applySecurityHeaders(supabaseResponse);
+  }
 
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || '';
   const supabaseAnonKey =
@@ -88,7 +108,9 @@ export async function updateSession(request: NextRequest) {
       setAll(cookiesToSet: Array<{ name: string; value: string; options: CookieOptions }>) {
         cookiesToSet.forEach(({ name, value }) => request.cookies.set(name, value));
         supabaseResponse = NextResponse.next({
-          request,
+          request: {
+            headers: sanitizedHeaders,
+          },
         });
         cookiesToSet.forEach(({ name, value, options }) =>
           supabaseResponse.cookies.set(name, value, options)
@@ -117,5 +139,32 @@ export async function updateSession(request: NextRequest) {
     return applySecurityHeaders(NextResponse.redirect(url));
   }
 
-  return applySecurityHeaders(supabaseResponse);
+  // Forward verified user identity to downstream Server Components via request headers
+  // ONLY if cryptographically signed by middleware to eliminate any spoofing or replay window.
+  const downstreamHeaders = new Headers(sanitizedHeaders);
+  if (user) {
+    const signed = await createInternalAuthSignature(user.id, user.email || '');
+    if (signed) {
+      downstreamHeaders.set('x-user-id', user.id);
+      downstreamHeaders.set('x-user-email', user.email || '');
+      downstreamHeaders.set('x-user-timestamp', signed.timestamp.toString());
+      downstreamHeaders.set('x-user-signature', signed.signature);
+      if (user.user_metadata?.full_name) {
+        downstreamHeaders.set('x-user-name', encodeURIComponent(user.user_metadata.full_name));
+      }
+    }
+  }
+
+  const responseWithHeaders = NextResponse.next({
+    request: {
+      headers: downstreamHeaders,
+    },
+  });
+
+  // Preserve any refreshed auth cookies set on supabaseResponse
+  supabaseResponse.cookies.getAll().forEach((cookie) => {
+    responseWithHeaders.cookies.set(cookie);
+  });
+
+  return applySecurityHeaders(responseWithHeaders);
 }

@@ -441,8 +441,9 @@ export default function HomePage() {
           <div>
             <p className="font-bold text-slate-900 uppercase tracking-wider text-[10px] mb-3">Security & Legal</p>
             <ul className="space-y-2 text-slate-600">
+              <li><Link href="/terms" className="hover:text-blue-600 transition-colors">Terms of Service</Link></li>
+              <li><Link href="/privacy" className="hover:text-blue-600 transition-colors">Privacy Policy</Link></li>
               <li><span className="text-slate-500">PostgreSQL 16 RLS</span></li>
-              <li><span className="text-slate-500">Supabase SSR Auth</span></li>
               <li><span className="text-slate-500">Enterprise Isolation</span></li>
             </ul>
           </div>

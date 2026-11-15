@@ -25,6 +25,27 @@ interface RunsClientProps {
   organizationId: string;
 }
 
+function ClientDateTime({ date }: { date: string | Date | null | undefined }) {
+  const [formatted, setFormatted] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!date) return;
+    try {
+      setFormatted(new Date(date).toLocaleString());
+    } catch {
+      // ignore
+    }
+  }, [date]);
+
+  if (!date) return <span>—</span>;
+  const d = new Date(date);
+  const fallback = !isNaN(d.getTime())
+    ? d.toISOString().replace('T', ' ').substring(0, 19) + ' UTC'
+    : '';
+
+  return <span>{formatted ?? fallback}</span>;
+}
+
 export function RunsClient({
   initialRuns,
   projects,
@@ -215,7 +236,7 @@ export function RunsClient({
                         {run.id.slice(0, 8)}...
                       </div>
                       <div className="text-[10px] text-slate-400 mt-0.5">
-                        {new Date(run.createdAt).toLocaleString()}
+                        <ClientDateTime date={run.createdAt} />
                       </div>
                     </td>
 

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import {
   ArrowLeft,
@@ -8,26 +8,74 @@ import {
   XCircle,
   AlertTriangle,
   RotateCw,
-  Coins,
-  Cpu,
   Clock,
   ExternalLink,
   Link2,
-  Sparkles,
-  Layers,
 } from 'lucide-react';
 import { Button } from '../ui/button';
-import { Badge } from '../ui/badge';
 
 interface RunDetailsClientProps {
   initialRun: any;
   organizationId: string;
 }
 
+/**
+ * Renders date/time without hydration mismatch:
+ * Server and initial client hydration render a deterministic ISO/UTC string.
+ * Once mounted in the browser, displays the localized date string.
+ */
+function ClientDateTime({ date }: { date: string | Date | null | undefined }) {
+  const [formatted, setFormatted] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!date) return;
+    try {
+      setFormatted(new Date(date).toLocaleString());
+    } catch {
+      // ignore
+    }
+  }, [date]);
+
+  if (!date) return <span>—</span>;
+  const d = new Date(date);
+  const fallback = !isNaN(d.getTime())
+    ? d.toISOString().replace('T', ' ').substring(0, 19) + ' UTC'
+    : '';
+
+  return <span>{formatted ?? fallback}</span>;
+}
+
 export function RunDetailsClient({ initialRun, organizationId }: RunDetailsClientProps) {
   const [run, setRun] = useState(initialRun);
   const [retrying, setRetrying] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+
+  const isSuccess = run.status === 'COMPLETED';
+  const isPartial = run.status === 'PARTIALLY_COMPLETED' || run.status === 'PARTIAL';
+  const isRunning = run.status === 'RUNNING';
+  const isQueued = run.status === 'QUEUED';
+  const isFailed = run.status === 'FAILED';
+
+  // Live auto-polling while the run is being processed in the background worker
+  useEffect(() => {
+    if (!isRunning && !isQueued) return;
+
+    const interval = setInterval(async () => {
+      try {
+        const res = await fetch(`/api/v1/tracking/runs/${run.id}`, {
+          headers: { 'x-organization-id': organizationId },
+        });
+        const json = await res.json();
+        if (json.success && json.data) {
+          setRun(json.data);
+        }
+      } catch (pollErr) {
+        console.error('Failed to poll tracking run status:', pollErr);
+      }
+    }, 4000);
+
+    return () => clearInterval(interval);
+  }, [run.id, isRunning, isQueued, organizationId]);
 
   const handleRetryFailed = async () => {
     setRetrying(true);
@@ -61,11 +109,28 @@ export function RunDetailsClient({ initialRun, organizationId }: RunDetailsClien
     }
   };
 
-  const isSuccess = run.status === 'COMPLETED';
-  const isPartial = run.status === 'PARTIAL';
-  const isFailed = run.status === 'FAILED';
-  const totalTokens = (run.totalInputTokens || 0) + (run.totalOutputTokens || 0);
-  const costPaise = run.actualCostPaise ?? run.estimatedCostPaise ?? 0;
+  // Compute live tokens and costs from loaded prompt runs if overall run is in progress
+  const promptRunsTokens =
+    run.promptRuns?.reduce(
+      (acc: number, pr: any) => acc + (pr.inputTokens || 0) + (pr.outputTokens || 0),
+      0
+    ) || 0;
+  const promptRunsInputTokens =
+    run.promptRuns?.reduce((acc: number, pr: any) => acc + (pr.inputTokens || 0), 0) || 0;
+  const promptRunsOutputTokens =
+    run.promptRuns?.reduce((acc: number, pr: any) => acc + (pr.outputTokens || 0), 0) || 0;
+  const promptRunsCostPaise =
+    run.promptRuns?.reduce((acc: number, pr: any) => acc + (pr.actualCostPaise || 0), 0) || 0;
+
+  const totalTokens = (run.totalInputTokens || 0) + (run.totalOutputTokens || 0) || promptRunsTokens;
+  const totalInput = run.totalInputTokens || promptRunsInputTokens;
+  const totalOutput = run.totalOutputTokens || promptRunsOutputTokens;
+  const costPaise =
+    run.actualCostPaise > 0
+      ? run.actualCostPaise
+      : promptRunsCostPaise > 0
+      ? promptRunsCostPaise
+      : run.estimatedCostPaise ?? 0;
   const costInr = (costPaise / 100).toFixed(3);
 
   return (
@@ -111,19 +176,25 @@ export function RunDetailsClient({ initialRun, organizationId }: RunDetailsClien
               className={`inline-flex items-center space-x-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold ${
                 isSuccess
                   ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                  : isRunning
+                  ? 'bg-blue-50 text-blue-700 border border-blue-200'
+                  : isQueued
+                  ? 'bg-amber-50 text-amber-700 border border-amber-200'
                   : isPartial
                   ? 'bg-amber-50 text-amber-700 border border-amber-200'
                   : 'bg-rose-50 text-rose-700 border border-rose-200'
               }`}
             >
               {isSuccess && <CheckCircle2 className="h-3.5 w-3.5" />}
+              {isRunning && <RotateCw className="h-3.5 w-3.5 animate-spin" />}
+              {isQueued && <Clock className="h-3.5 w-3.5" />}
               {isPartial && <AlertTriangle className="h-3.5 w-3.5" />}
               {isFailed && <XCircle className="h-3.5 w-3.5" />}
               <span>{run.status}</span>
             </span>
           </div>
           <div className="text-[11px] text-slate-400 mt-2">
-            {new Date(run.createdAt).toLocaleString()}
+            <ClientDateTime date={run.createdAt} />
           </div>
         </div>
 
@@ -135,9 +206,9 @@ export function RunDetailsClient({ initialRun, organizationId }: RunDetailsClien
 
         <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-card">
           <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block">Token Consumption</span>
-          <div className="mt-2 font-bold text-slate-900 text-sm font-mono">{totalTokens.toLocaleString()}</div>
+          <div className="mt-2 font-bold text-slate-900 text-sm font-mono">{totalTokens.toLocaleString('en-US')}</div>
           <div className="text-[11px] text-slate-400 mt-1">
-            In: {run.totalInputTokens?.toLocaleString()} | Out: {run.totalOutputTokens?.toLocaleString()}
+            In: {totalInput.toLocaleString('en-US')} | Out: {totalOutput.toLocaleString('en-US')}
           </div>
         </div>
 
@@ -150,9 +221,18 @@ export function RunDetailsClient({ initialRun, organizationId }: RunDetailsClien
 
       {/* Prompts Executions Breakdown */}
       <div className="space-y-4">
-        <h2 className="text-base font-bold text-slate-900">
-          Prompt Executions &amp; Verbatim Evidence ({run.promptRuns?.length || 0})
-        </h2>
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <h2 className="text-base font-bold text-slate-900">
+            Prompt Executions &amp; Verbatim Evidence ({run.promptRuns?.length || 0}
+            {run.promptCount ? ` of ${run.promptCount}` : ''})
+          </h2>
+          {isRunning && (
+            <span className="text-xs text-blue-600 font-medium flex items-center space-x-1.5 bg-blue-50 px-3 py-1 rounded-full border border-blue-200">
+              <RotateCw className="h-3 w-3 animate-spin text-blue-600" />
+              <span>Evaluating remaining prompts in background worker...</span>
+            </span>
+          )}
+        </div>
 
         <div className="space-y-4">
           {run.promptRuns?.map((pr: any, idx: number) => {
@@ -180,6 +260,12 @@ export function RunDetailsClient({ initialRun, organizationId }: RunDetailsClien
                         <span className="font-medium">{pr.prompt?.stage || 'CONSIDERATION'}</span>
                         <span>•</span>
                         <span className="font-mono">Latency: {pr.latencyMs ? `${pr.latencyMs}ms` : '—'}</span>
+                        {pr.inputTokens != null && pr.outputTokens != null && (
+                          <>
+                            <span>•</span>
+                            <span className="font-mono">Tokens: {((pr.inputTokens || 0) + (pr.outputTokens || 0)).toLocaleString('en-US')}</span>
+                          </>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -219,12 +305,35 @@ export function RunDetailsClient({ initialRun, organizationId }: RunDetailsClien
                 {resp?.mentions && resp.mentions.length > 0 && (
                   <div>
                     <span className="text-xs font-bold text-slate-500 uppercase tracking-wider block mb-2">
-                      Extracted Brand &amp; Competitor Mentions:
+                      Extracted Brand &amp; Competitor Mentions ({resp.mentions.length}):
                     </span>
                     <div className="flex flex-wrap gap-2">
                       {resp.mentions.map((m: any) => {
-                        const isPrimary = Boolean(m.brandId);
+                        const isPrimary = m.mentionType === 'PRIMARY_BRAND' || Boolean(m.brandId);
                         const isRecommended = m.isRecommendation;
+                        const position = m.listPosition ?? m.position;
+
+                        // Display the real matched entity name (e.g. Zomato, Swiggy, etc.)
+                        let displayName = m.entityName;
+                        if (!displayName) {
+                          if (isPrimary) {
+                            displayName = 'Primary Brand';
+                          } else if (m.mentionType === 'COMPETITOR') {
+                            displayName = m.competitor?.canonicalName || 'Competitor';
+                          } else {
+                            displayName = 'Unmatched Mention';
+                          }
+                        }
+
+                        const sentiment = m.sentiment || 'NOT_EVALUATED';
+                        const sentimentClass =
+                          sentiment === 'POSITIVE'
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : sentiment === 'NEGATIVE'
+                            ? 'bg-rose-100 text-rose-800'
+                            : sentiment === 'MIXED'
+                            ? 'bg-amber-100 text-amber-800'
+                            : 'bg-slate-200 text-slate-700';
 
                         return (
                           <div
@@ -236,23 +345,17 @@ export function RunDetailsClient({ initialRun, organizationId }: RunDetailsClien
                             }`}
                           >
                             <span className="font-bold">
-                              {isPrimary ? '★ Primary Brand' : m.competitor?.canonicalName || 'Competitor'}
+                              {isPrimary ? `★ ${displayName}` : displayName}
                             </span>
-                            {m.position && (
+                            {position != null && (
                               <span className="text-[10px] bg-white border border-slate-200 px-1.5 py-0.5 rounded font-mono font-bold text-slate-600">
-                                Pos #{m.position}
+                                Pos #{position}
                               </span>
                             )}
                             <span
-                              className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                                m.sentiment === 'POSITIVE'
-                                  ? 'bg-emerald-100 text-emerald-800'
-                                  : m.sentiment === 'NEGATIVE'
-                                  ? 'bg-rose-100 text-rose-800'
-                                  : 'bg-slate-200 text-slate-700'
-                              }`}
+                              className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${sentimentClass}`}
                             >
-                              {m.sentiment}
+                              {sentiment}
                             </span>
                             {isRecommended && (
                               <span className="text-[9px] font-extrabold uppercase tracking-wider bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded-full">
